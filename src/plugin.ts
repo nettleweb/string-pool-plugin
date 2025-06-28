@@ -1,0 +1,33 @@
+import type _ from "string-pool-plugin";
+import { Compiler } from "webpack";
+import Rewriter from "./rewriter.js";
+
+export default class StringPoolPlugin implements _ {
+	apply(compiler: Compiler) {
+		compiler.hooks.thisCompilation.tap("StringPoolPlugin", (compilation) => {
+			compilation.hooks.processAssets.tap("StringPoolPlugin", (assets) => {
+				const files = Object.keys(assets);
+				const ctx = new Rewriter();
+
+				for (const file of files) {
+					if (file.endsWith(".js") || file.endsWith(".ts")) {
+						const source = assets[file].buffer().toString("utf-8").trim();
+						if (source.length > 0)
+							assets[file] = new compiler.webpack.sources.RawSource(ctx.rewrite(source), true);
+					}
+				}
+
+				const data = Array.from(ctx.map, ([v, k]) => "const " + k + "=" + JSON.stringify(v)).join(";\n");
+				for (const entry of compilation.entrypoints.values()) {
+					const c = entry.getRuntimeChunk() || entry.getEntrypointChunk();
+					for (const file of c.files) {
+						if (file.endsWith(".js")) {
+							assets[file] = new compiler.webpack.sources.ConcatSource(data, assets[file] || "");
+							break;
+						}
+					}
+				}
+			});
+		});
+	}
+}

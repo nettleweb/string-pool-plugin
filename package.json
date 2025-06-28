@@ -1,0 +1,41 @@
+{
+	"name": "string-pool-plugin",
+	"author": "NettleWeb <support@nettleweb.com> (https://nettleweb.com/)",
+	"license": "MIT",
+	"version": "0.0.1",
+	"homepage": "https://github.com/nettleweb/string-pool-plugin",
+	"description": "A simple string pool deduplicate plugin for webpack.",
+	"main": "main.js",
+	"type": "module",
+	"types": "./types/types.d.ts",
+	"files": [
+		"/out/",
+		"/types/",
+		"main.js",
+		"package.json"
+	],
+	"bugs": {
+		"url": "https://github.com/nettleweb/string-pool-plugin/issues",
+		"email": "support@nettleweb.com"
+	},
+	"engines": {
+		"node": ">=18.17.1",
+		"vscode": "^1.22.0"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/nettleweb/string-pool-plugin.git"
+	},
+	"dependencies": {
+		"acorn": "^8.15.0",
+		"webpack": "^5.99.9"
+	},
+	"devDependencies": {
+		"@types/node": "^24.0.4",
+		"string-pool-plugin": "link:",
+		"typescript": "^5.8.3"
+	},
+	"scripts": {
+		"build": "./scripts/build.sh"
+	}
+}
