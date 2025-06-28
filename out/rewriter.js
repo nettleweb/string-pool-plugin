@@ -107,24 +107,24 @@ export default class Rewriter {
             case "Literal":
                 return this.#rewriteLiteral(e);
             case "NewExpression":
-                return "new " + this.#rewriteExpression(e.callee) + "(" + e.arguments.map((e) => e.type === "SpreadElement" ?
-                    "..." + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + ")";
+                return "(new " + this.#rewriteExpression(e.callee) + "(" + e.arguments.map((e) => e.type === "SpreadElement" ?
+                    "..." + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + "))";
             case "CallExpression":
                 return (e.optional ? "?." : "") + this.#rewriteExpression(e.callee) + "(" + e.arguments.map((e) => e.type === "SpreadElement" ? "..." +
                     this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + ")";
             case "AwaitExpression":
-                return "await " + this.#rewriteExpression(e.argument);
+                return "(await " + this.#rewriteExpression(e.argument) + ")";
             case "ChainExpression":
                 return this.#rewriteExpression(e.expression);
             case "YieldExpression": {
                 const j = e.argument;
-                return j == null ? "yield" : "yield " + this.#rewriteExpression(j);
+                return j == null ? "(yield)" : "(yield " + this.#rewriteExpression(j) + ")";
             }
             case "ClassExpression":
                 return this.#rewriteClass(e);
             case "ArrayExpression":
-                return "[" + e.elements.map((e) => e == null ? "" : e.type === "SpreadElement" ? "..." +
-                    this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + "]";
+                return "([" + e.elements.map((e) => e == null ? "" : e.type === "SpreadElement" ? "..." +
+                    this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + "])";
             case "ObjectExpression":
                 return "({" + e.properties.map((e) => e.type === "Property" ? this.#rewriteProperty(e) : "..." +
                     this.#rewriteExpression(e.argument)).join(",") + "})";
@@ -132,7 +132,7 @@ export default class Rewriter {
                 return "(" + this.#rewriteExpression(e.left) + " " + e.operator + " " + this.#rewriteExpression(e.right) + ")";
             case "UnaryExpression":
             case "UpdateExpression":
-                return "(" + e.prefix ? e.operator + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e.argument) + e.operator + ")";
+                return "(" + e.prefix ? e.operator + " " + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e.argument) + e.operator + ")";
             case "ImportExpression":
                 return this.#rewriteImport(e);
             case "MemberExpression":
@@ -142,7 +142,7 @@ export default class Rewriter {
             case "FunctionExpression":
                 return "(" + this.#rewriteFunction(e, false) + ")";
             case "SequenceExpression":
-                return e.expressions.map((e) => this.#rewriteExpression(e)).join(",");
+                return "(" + e.expressions.map((e) => this.#rewriteExpression(e)).join(",") + ")";
             case "AssignmentExpression":
                 return "(" + this.#rewritePattern(e.left) + e.operator + this.#rewriteExpression(e.right) + ")";
             case "ConditionalExpression":

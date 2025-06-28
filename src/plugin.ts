@@ -17,7 +17,7 @@ export default class StringPoolPlugin implements _ {
 					}
 				}
 
-				const data = Array.from(ctx.map, ([v, k]) => "const " + k + "=" + JSON.stringify(v)).join(";\n");
+				const data = "const\n" + Array.from(ctx.map, ([v, k]) => k + "=" + JSON.stringify(v)).join(",\n") + ";\n\n";
 				for (const entry of compilation.entrypoints.values()) {
 					const c = entry.getRuntimeChunk() || entry.getEntrypointChunk();
 					for (const file of c.files) {
