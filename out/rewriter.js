@@ -1,7 +1,7 @@
 import { parse } from "acorn";
 import id from "./id.js";
 export default class Rewriter {
-    #prefix = "_Str_" + Date.now().toString(36);
+    #prefix = "_$S" + (Math.floor(Date.now() / 1000) % 10);
     #script = "";
     #counter = 0;
     #stringMap = new Map();
@@ -132,7 +132,7 @@ export default class Rewriter {
                 return "(" + this.#rewriteExpression(e.left) + " " + e.operator + " " + this.#rewriteExpression(e.right) + ")";
             case "UnaryExpression":
             case "UpdateExpression":
-                return "(" + e.prefix ? e.operator + " " + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e.argument) + e.operator + ")";
+                return "(" + (e.prefix ? e.operator + " " + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e.argument) + e.operator) + ")";
             case "ImportExpression":
                 return this.#rewriteImport(e);
             case "MemberExpression":
@@ -158,7 +158,7 @@ export default class Rewriter {
     #rewriteIf({ test, consequent, alternate }) {
         let out = "if(" + this.#rewriteExpression(test) + ")\n" + this.#rewriteStatement(consequent);
         if (alternate != null)
-            out += "else\n" + this.#rewriteStatement(alternate);
+            out += "\nelse\n" + this.#rewriteStatement(alternate);
         return out;
     }
     #rewriteTry({ block, handler, finalizer }) {
