@@ -3,7 +3,7 @@ import id from "./id.js";
 import { Function } from "acorn";
 
 export default class Rewriter {
-	#prefix = "_$S" + (Math.floor(Date.now() / 1000) % 10);
+	#prefix = "_$S" + (Math.floor(Date.now() / 1000) % 10).toString(36);
 	#script: string = "";
 	#counter: number = 0;
 	#stringMap: Map<string, string> = new Map();
