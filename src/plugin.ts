@@ -1,8 +1,7 @@
-import type _ from "string-pool-plugin";
 import { Compiler } from "webpack";
 import Rewriter from "./rewriter.js";
 
-export default class StringPoolPlugin implements _ {
+export default class StringPoolPlugin {
 	apply(compiler: Compiler) {
 		compiler.hooks.thisCompilation.tap("StringPoolPlugin", (compilation) => {
 			compilation.hooks.processAssets.tap("StringPoolPlugin", (assets) => {

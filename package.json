@@ -27,12 +27,12 @@
 		"url": "git+https://github.com/nettleweb/string-pool-plugin.git"
 	},
 	"dependencies": {
-		"acorn": "^8.15.0",
-		"webpack": "^5.99.9"
+		"acorn": "^8.19.0",
+		"webpack": "^5.113.0"
 	},
 	"devDependencies": {
-		"@types/node": "^24.0.10",
-		"typescript": "^5.8.3"
+		"@types/node": "^26.6.11",
+		"typescript": "^7.0.2"
 	},
 	"scripts": {
 		"build": "./scripts/build.sh"
