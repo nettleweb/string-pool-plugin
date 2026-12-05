@@ -16,13 +16,21 @@ export default class StringPoolPlugin {
 					}
 				}
 
-				const data = "const\n" + Array.from(ctx.map, ([v, k]) => k + "=" + JSON.stringify(v)).join(",\n") + ";\n\n";
-				for (const entry of compilation.entrypoints.values()) {
-					const c = entry.getRuntimeChunk() || entry.getEntrypointChunk();
-					for (const file of c.files) {
-						if (file.endsWith(".js")) {
-							assets[file] = new compiler.webpack.sources.ConcatSource(data, assets[file] || "");
-							break;
+				if (ctx.map.size > 0) {
+					const data = "const\n" + Array.from(ctx.map, ([v, k]) => k + "=" + JSON.stringify(v)).join(",\n") + ";\n\n";
+					const injected = new Set<string>();
+
+					for (const entry of compilation.entrypoints.values()) {
+						const c = entry.getRuntimeChunk() || entry.getEntrypointChunk();
+						for (const file of c.files) {
+							if (file.endsWith(".js")) {
+								if (!injected.has(file)) {
+									injected.add(file);
+									assets[file] = new compiler.webpack.sources.ConcatSource(data, assets[file] || "");
+								}
+
+								break;
+							}
 						}
 					}
 				}

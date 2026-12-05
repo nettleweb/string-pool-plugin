@@ -1,5 +1,7 @@
 # String Pool Plugin
-A simple string pool deduplicate plugin for webpack. It rewrites the script after bundling to replace all the inline string literals and keep them in a string pool. This helps to reduce the bundle size by keeping duplicated strings as variables after minifying.
+A simple string pool deduplicate plugin for webpack. It rewrites the script after bundling to replace inline string literals, template strings and property accesses with references to a shared string pool. This helps to reduce the bundle size by keeping duplicated strings as variables after minifying.
+
+The rewriter parses the latest ECMAScript syntax and edits only the parts that need to change, so the original formatting is preserved and no unnecessary parentheses are introduced.
 
 Note: This plugin should be combined with another minifier, otherwise you may experience a significant increase in bundle file size.
 

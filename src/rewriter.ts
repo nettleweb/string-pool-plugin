@@ -1,10 +1,30 @@
-import { AssignmentProperty, BlockStatement, Class, Expression, ForStatement, IfStatement, ImportExpression, Literal, MemberExpression, MethodDefinition, ModuleDeclaration, parse, Pattern, PrivateIdentifier, Property, PropertyDefinition, ReturnStatement, Statement, Super, TryStatement, VariableDeclaration } from "acorn";
+import { parse } from "acorn";
+import type { Literal, MemberExpression, MethodDefinition, Node, Property, PropertyDefinition, TemplateLiteral, Token } from "acorn";
 import id from "./id.js";
-import { Function } from "acorn";
+
+interface Edit {
+	start: number;
+	end: number;
+	text: string;
+}
+
+interface WalkContext {
+	parent: Node | null;
+	key: string | null;
+}
+
+interface WalkState {
+	tokens: Token[];
+	tokenIndex: Map<number, number>;
+	edits: Edit[];
+}
+
+// These properties either hold primitive values or metadata. Everything else
+// on an ESTree node is a child node (or an array of child nodes).
+const NON_CHILD_KEYS = new Set(["type", "start", "end", "range", "loc"]);
 
 export default class Rewriter {
 	#prefix = "_$S" + (Math.floor(Date.now() / 1000) % 10).toString(36);
-	#script: string = "";
 	#counter: number = 0;
 	#stringMap: Map<string, string> = new Map();
 
@@ -12,275 +32,229 @@ export default class Rewriter {
 		return this.#stringMap;
 	}
 
-	#rewriteClass({ id, body: { body }, superClass }: Class): string {
-		let out: string = "class ";
-		if (id != null)
-			out += id.name;
-		if (superClass != null)
-			out += " extends " + this.#rewriteExpression(superClass);
+	#identifier(value: string): string {
+		const map = this.#stringMap;
+		let key = map.get(value);
+		if (key == null)
+			map.set(value, key = this.#prefix + id(this.#counter++));
 
-		return out + "{\n" + body.map((e) => {
-			switch (e.type) {
-				case "StaticBlock":
-					return "static{\n" + this.#rewrite(e.body) + "\n}";
-				case "MethodDefinition":
-					return this.#rewriteClassMethod(e);
-				default:
-					return this.#rewriteClassProperty(e);
+		return key;
+	}
+
+	#walk(node: Node, context: WalkContext, state: WalkState): void {
+		this.#visit(node, context, state);
+
+		for (const key of Object.keys(node)) {
+			if (NON_CHILD_KEYS.has(key))
+				continue;
+
+			const child = (node as unknown as Record<string, unknown>)[key];
+			if (child == null)
+				continue;
+
+			if (Array.isArray(child)) {
+				for (const item of child) {
+					if (item != null && typeof (item as Node).type === "string")
+						this.#walk(item as Node, { parent: node, key }, state);
+				}
+			} else if (typeof (child as Node).type === "string") {
+				this.#walk(child as Node, { parent: node, key }, state);
 			}
-		}).join("\n") + "\n}";
-	}
-
-	#rewriteVariable(e: VariableDeclaration): string {
-		return e.kind + " " + e.declarations.map(({ id, init }) => this.#rewritePattern(id) + (init == null ? "" :
-			"=" + this.#rewriteExpression(init))).join(",");
-	}
-
-	#rewriteFunction(e: Function, arrow: boolean): string {
-		const { id, body } = e;
-		const params = "(" + e.params.map((e) => this.#rewritePattern(e)).join(",") + ")";
-
-		return (e.async ? "async " : "") + (arrow ? params + "=>" : (e.generator ? "function*" : "function ") + (id == null ? "" : id.name) + params) +
-			(body.type === "BlockStatement" ? this.#rewriteBlock(body) : this.#rewriteExpression(body));
-	}
-
-	#rewriteClassMethod({ key, kind, value: { body, params, async, generator }, static: _, computed }: MethodDefinition): string {
-		let out = _ ? "static " : "";
-		if (async)
-			out += "async ";
-		if (generator)
-			out += "*";
-		if (kind !== "method" && kind !== "constructor")
-			out += kind + " ";
-
-		return out + (key.type === "Literal" ? "[" + this.#rewriteLiteral(key) + "]" : computed ? "[" + this.#rewriteExpression(key) + "]" :
-			this.#rewriteExpression(key)) + "(" + params.map((e) => this.#rewritePattern(e)).join(",") + ")" + this.#rewriteBlock(body);
-	}
-
-	#rewriteClassProperty({ key, value, static: _, computed }: PropertyDefinition): string {
-		return (_ ? "static " : "") + (key.type === "Literal" ? "[" + this.#rewriteLiteral(key) + "]" : computed ? "[" + this.#rewriteExpression(key) +
-			"]" : this.#rewriteExpression(key)) + (value == null ? ";" : "=" + this.#rewriteExpression(value) + ";");
-	}
-
-	#rewriteBlock(e: BlockStatement): string {
-		return "{\n" + this.#rewrite(e.body) + "\n}";
-	}
-
-	#rewriteImport({ source, options }: ImportExpression): string {
-		let out: string = "import(" + this.#rewriteExpression(source);
-		if (options != null)
-			out += "," + this.#rewriteExpression(options);
-
-		return out + ")";
-	}
-
-	#rewriteLiteral({ value, start, end }: Literal): string {
-		if (typeof value === "string") {
-			const map = this.#stringMap;
-			let key = map.get(value);
-			if (key == null)
-				map.set(value, key = this.#prefix + id(this.#counter++));
-
-			return key;
-		} else return this.#script.slice(start, end);
-	}
-
-	#rewritePattern(e: Pattern): string {
-		switch (e.type) {
-			case "AssignmentPattern":
-				return this.#rewritePattern(e.left) + "=" + this.#rewriteExpression(e.right);
-			case "MemberExpression":
-				return this.#rewriteMemeber(e);
-			case "ObjectPattern":
-				return "{" + e.properties.map((e) => e.type === "Property" ? this.#rewriteProperty2(e) : "..." + this.#rewritePattern(e.argument)).join(",") + "}";
-			case "ArrayPattern":
-				return "[" + e.elements.map((e) => e == null ? "" : this.#rewritePattern(e)).join(",") + "]";
-			case "RestElement":
-				return "..." + this.#rewritePattern(e.argument);
-			default:
-				return this.#script.slice(e.start, e.end);
 		}
 	}
 
-	#rewriteMemeber({ object, property, computed, optional }: MemberExpression): string {
-		return this.#rewriteExpression(object) + (optional ? "?." : "") + (property.type === "Literal" ? "[" + this.#rewriteLiteral(property) + "]" : computed ? "[" +
-			this.#rewriteExpression(property) + "]" : (optional ? "" : ".") + this.#rewriteExpression(property));
-	}
-
-	#rewriteProperty({ key, kind, value, method, computed }: Property): string {
-		const prop = (key.type === "Literal" ? "[" + this.#rewriteLiteral(key) + "]" : computed ? "[" + this.#rewriteExpression(key) + "]" : this.#rewriteExpression(key));
-
-		if ((kind !== "init" || method) && value.type === "FunctionExpression") {
-			return (value.async ? "async " : "") + (value.generator ? "*" : "") + (kind === "init" ? "" : kind + " ") + prop + "(" + value.params.map((e) =>
-				this.#rewritePattern(e)).join(",") + ")" + this.#rewriteBlock(value.body);
-		} else return prop + ":" + this.#rewriteExpression(value);
-	}
-
-	#rewriteProperty2({ key, value, computed }: AssignmentProperty): string {
-		return (key.type === "Literal" ? "[" + this.#rewriteLiteral(key) + "]" : computed ? "[" + this.#rewriteExpression(key) + "]" :
-			this.#rewriteExpression(key)) + ":" + this.#rewritePattern(value);
-	}
-
-	#rewriteExpression(e: Expression | PrivateIdentifier | Super): string {
-		switch (e.type) {
+	#visit(node: Node, context: WalkContext, state: WalkState): void {
+		switch (node.type) {
 			case "Literal":
-				return this.#rewriteLiteral(e);
-			case "NewExpression":
-				return "(new " + this.#rewriteExpression(e.callee) + "(" + e.arguments.map((e) => e.type === "SpreadElement" ?
-					"..." + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + "))";
-			case "CallExpression":
-				return (e.optional ? "?." : "") + this.#rewriteExpression(e.callee) + "(" + e.arguments.map((e) => e.type === "SpreadElement" ? "..." +
-					this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + ")";
-			case "AwaitExpression":
-				return "(await " + this.#rewriteExpression(e.argument) + ")";
-			case "ChainExpression":
-				return this.#rewriteExpression(e.expression);
-			case "YieldExpression": {
-				const j = e.argument;
-				return j == null ? "(yield)" : "(yield " + this.#rewriteExpression(j) + ")";
-			}
-			case "ClassExpression":
-				return this.#rewriteClass(e);
-			case "ArrayExpression":
-				return "([" + e.elements.map((e) => e == null ? "" : e.type === "SpreadElement" ? "..." +
-					this.#rewriteExpression(e.argument) : this.#rewriteExpression(e)).join(",") + "])";
-			case "ObjectExpression":
-				return "({" + e.properties.map((e) => e.type === "Property" ? this.#rewriteProperty(e) : "..." +
-					this.#rewriteExpression(e.argument)).join(",") + "})";
-			case "BinaryExpression":
-				return "(" + this.#rewriteExpression(e.left) + " " + e.operator + " " + this.#rewriteExpression(e.right) + ")";
-			case "UnaryExpression":
-			case "UpdateExpression":
-				return "(" + (e.prefix ? e.operator + " " + this.#rewriteExpression(e.argument) : this.#rewriteExpression(e.argument) + e.operator) + ")";
-			case "ImportExpression":
-				return this.#rewriteImport(e);
+				this.#visitLiteral(node as Literal, context, state);
+				break;
 			case "MemberExpression":
-				return this.#rewriteMemeber(e);
-			case "LogicalExpression":
-				return "(" + this.#rewriteExpression(e.left) + e.operator + this.#rewriteExpression(e.right) + ")";
-			case "FunctionExpression":
-				return "(" + this.#rewriteFunction(e, false) + ")";
-			case "SequenceExpression":
-				return "(" + e.expressions.map((e) => this.#rewriteExpression(e)).join(",") + ")";
-			case "AssignmentExpression":
-				return "(" + this.#rewritePattern(e.left) + e.operator + this.#rewriteExpression(e.right) + ")";
-			case "ConditionalExpression":
-				return "(" + this.#rewriteExpression(e.test) + "?" + this.#rewriteExpression(e.consequent) + ":" + this.#rewriteExpression(e.alternate) + ")";
-			case "ArrowFunctionExpression":
-				return "(" + this.#rewriteFunction(e, true) + ")";
-			case "ParenthesizedExpression":
-				return "(" + this.#rewriteExpression(e.expression) + ")";
-			default:
-				return this.#script.slice(e.start, e.end); // no rewrite
+				this.#visitMember(node as MemberExpression, state);
+				break;
+			case "TemplateLiteral":
+				this.#visitTemplate(node as TemplateLiteral, context, state);
+				break;
+			case "Property":
+				this.#visitProperty(node as Property, context, state);
+				break;
+			case "MethodDefinition":
+			case "PropertyDefinition":
+				this.#visitDefinition(node as MethodDefinition | PropertyDefinition, state);
+				break;
 		}
 	}
 
-	#rewriteIf({ test, consequent, alternate }: IfStatement): string {
-		let out = "if(" + this.#rewriteExpression(test) + ")\n" + this.#rewriteStatement(consequent);
-		if (alternate != null)
-			out += "\nelse\n" + this.#rewriteStatement(alternate);
+	#visitLiteral(node: Literal, context: WalkContext, state: WalkState): void {
+		if (typeof node.value !== "string")
+			return;
 
-		return out;
-	}
+		const { parent, key } = context;
 
-	#rewriteTry({ block, handler, finalizer }: TryStatement): string {
-		let out = "try" + this.#rewriteBlock(block);
-		if (handler != null) {
-			const p = handler.param;
-			out += (p == null ? "catch" : "catch(" + this.#rewritePattern(p) + ")") + this.#rewriteBlock(handler.body);
+		if (parent != null) {
+			// Property keys are handled by their owning node so that we can add
+			// the computed brackets only once (and avoid the "__proto__" trap).
+			if (key === "key" && !(parent as { computed?: boolean }).computed &&
+				(parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition"))
+				return;
+
+			switch (parent.type) {
+				// Module specifiers and import attributes must stay literals by
+				// grammar, so they cannot be replaced by pool variables.
+				case "ImportDeclaration":
+				case "ExportAllDeclaration":
+				case "ExportNamedDeclaration":
+				case "ImportAttribute":
+				case "ImportSpecifier":
+				case "ExportSpecifier":
+					return;
+			}
+
+			// "use strict", "use asm" and friends must remain directives.
+			if (parent.type === "ExpressionStatement" && (parent as { directive?: string }).directive != null)
+				return;
 		}
 
-		if (finalizer != null)
-			out += "finally" + this.#rewriteBlock(finalizer);
-
-		return out;
+		state.edits.push({ start: node.start, end: node.end, text: this.#identifier(node.value) });
 	}
 
-	#rewriteFor({ body, init, test, update }: ForStatement): string {
-		let out = "for(";
+	#visitMember(node: MemberExpression, state: WalkState): void {
+		if (node.computed || node.property.type !== "Identifier")
+			return;
 
-		if (init != null)
-			out += init.type === "VariableDeclaration" ? this.#rewriteVariable(init) : this.#rewriteExpression(init);
+		const index = state.tokenIndex.get(node.property.start);
+		if (index == null || index === 0)
+			return;
 
-		out += ";";
+		// Locate the actual "." / "?." token instead of assuming it touches the
+		// object. This keeps parentheses such as "(a).b" intact, and editing
+		// the token separately preserves comments between the dot and the name.
+		const previous = state.tokens[index - 1];
+		if (previous.type.label !== "." && previous.type.label !== "?.")
+			return;
 
-		if (test != null)
-			out += this.#rewriteExpression(test);
-
-		out += ";";
-
-		if (update != null)
-			out += this.#rewriteExpression(update);
-
-		return out + ")\n" + this.#rewriteStatement(body);
+		state.edits.push(
+			{ start: previous.start, end: previous.end, text: node.optional ? "?.[" : "[" },
+			{ start: node.property.start, end: node.property.end, text: this.#identifier(node.property.name) },
+			{ start: node.property.end, end: node.property.end, text: "]" },
+		);
 	}
 
-	#rewriteLeft(e: VariableDeclaration | Pattern): string {
-		return e.type === "VariableDeclaration" ? this.#rewriteVariable(e) : this.#rewritePattern(e);
-	}
+	#visitTemplate(node: TemplateLiteral, context: WalkContext, state: WalkState): void {
+		// A tagged template observes the raw strings, so it must stay untouched.
+		if (context.parent != null && context.parent.type === "TaggedTemplateExpression" && context.key === "quasi")
+			return;
 
-	#rewriteReturn({ argument }: ReturnStatement): string {
-		return argument == null ? "return;" : "return " + this.#rewriteExpression(argument) + ";";
-	}
+		if (node.expressions.length === 0) {
+			const cooked = node.quasis[0]?.value.cooked;
+			if (typeof cooked === "string")
+				state.edits.push({ start: node.start, end: node.end, text: this.#identifier(cooked) });
 
-	#rewriteStatement(e: Statement | ModuleDeclaration): string {
-		switch (e.type) {
-			case "IfStatement":
-				return this.#rewriteIf(e);
-			case "TryStatement":
-				return this.#rewriteTry(e);
-			case "ForStatement":
-				return this.#rewriteFor(e);
-			case "WithStatement":
-				return "with(" + this.#rewriteExpression(e.object) + ")\n" + this.#rewriteStatement(e.body);
-			case "ForInStatement":
-				return "for(" + this.#rewriteLeft(e.left) + " in " + this.#rewriteExpression(e.right) + ")\n" + this.#rewriteStatement(e.body);
-			case "ForOfStatement":
-				return (e.await ? "for await(" : "for(") + this.#rewriteLeft(e.left) + " of " + this.#rewriteExpression(e.right) + ")\n" + this.#rewriteStatement(e.body);
-			case "WhileStatement":
-				return "while(" + this.#rewriteExpression(e.test) + ")\n" + this.#rewriteStatement(e.body);
-			case "BlockStatement":
-				return this.#rewriteBlock(e);
-			case "ThrowStatement":
-				return "throw " + this.#rewriteExpression(e.argument) + ";";
-			case "ReturnStatement":
-				return this.#rewriteReturn(e);
-			case "SwitchStatement":
-				return "switch(" + this.#rewriteExpression(e.discriminant) + "){\n" + e.cases.map(({ test, consequent }) => (test == null ?
-					"default:\n" : "case " + this.#rewriteExpression(test) + ":\n") + this.#rewrite(consequent)).join("\n") + "\n}";
-			case "DoWhileStatement":
-				return "do " + this.#rewriteStatement(e.body) + "\nwhile(" + this.#rewriteExpression(e.test) + ");";
-			case "LabeledStatement":
-				return e.label.name + ":\n" + this.#rewriteStatement(e.body);
-			case "ClassDeclaration":
-				return this.#rewriteClass(e);
-			case "ExpressionStatement":
-				return this.#rewriteExpression(e.expression) + ";";
-			case "VariableDeclaration":
-				return this.#rewriteVariable(e) + ";";
-			case "FunctionDeclaration":
-				return this.#rewriteFunction(e, false);
-			default:
-				return this.#script.slice(e.start, e.end); // no rewrite
+			return;
+		}
+
+		// For an untagged template, each quasi can be safely replaced with a
+		// substitution of its cooked value. Substitutions still go through
+		// ToString, so the result (and the evaluation order) is unchanged.
+		for (const quasi of node.quasis) {
+			const cooked = quasi.value.cooked;
+			if (typeof cooked === "string" && cooked.length > 0)
+				state.edits.push({
+					start: quasi.start,
+					end: quasi.end,
+					text: "${" + this.#identifier(cooked) + "}",
+				});
 		}
 	}
 
-	#rewrite(statements: (Statement | ModuleDeclaration)[]): string {
-		return statements.map((e) => this.#rewriteStatement(e)).join("\n");
+	#visitProperty(node: Property, context: WalkContext, state: WalkState): void {
+		if (node.computed)
+			return;
+
+		const key = node.key;
+
+		if (key.type === "Literal" && typeof key.value === "string") {
+			// A non-computed "__proto__" data property in an object literal sets
+			// the prototype instead of creating an own property. Making it
+			// computed would change the program's behaviour.
+			if (context.parent != null && context.parent.type === "ObjectExpression" &&
+				!node.shorthand && !node.method && node.kind === "init" && key.value === "__proto__")
+				return;
+
+			state.edits.push({ start: key.start, end: key.end, text: "[" + this.#identifier(key.value) + "]" });
+		} else if (key.type === "Identifier" && context.parent != null && context.parent.type === "ObjectPattern") {
+			// Destructuring also performs property access, so capture its keys.
+			const keyId = this.#identifier(key.name);
+			state.edits.push(node.shorthand
+				? { start: key.start, end: key.start, text: "[" + keyId + "]:" }
+				: { start: key.start, end: key.end, text: "[" + keyId + "]" });
+		}
 	}
 
-	rewrite(script: string): string {
-		this.#script = script;
+	#visitDefinition(node: MethodDefinition | PropertyDefinition, state: WalkState): void {
+		if (node.computed)
+			return;
 
-		return this.#rewrite(parse(script, {
+		// "constructor" as a computed class key is a regular method, not the
+		// class constructor, so it must not be rewritten.
+		if (node.type === "MethodDefinition" && node.kind === "constructor")
+			return;
+
+		const key = node.key;
+		if (key.type === "Literal" && typeof key.value === "string")
+			state.edits.push({ start: key.start, end: key.end, text: "[" + this.#identifier(key.value) + "]" });
+	}
+
+	#parse(script: string, sourceType: "module" | "script"): { program: Node; tokens: Token[] } {
+		const tokens: Token[] = [];
+		const program = parse(script, {
 			ranges: false,
 			locations: false,
-			sourceType: "module",
-			ecmaVersion: 2022,
+			sourceType,
+			ecmaVersion: "latest",
 			allowHashBang: true,
 			checkPrivateFields: false,
 			allowAwaitOutsideFunction: true,
 			allowReturnOutsideFunction: true,
-		}).body);
+			onToken: tokens,
+		});
+
+		return { program, tokens };
+	}
+
+	rewrite(script: string): string {
+		// Prefer module parsing (webpack bundles are modules), but fall back to
+		// script parsing for sloppy-mode-only syntax such as "with" statements
+		// or legacy octal literals.
+		let parsed: { program: Node; tokens: Token[] };
+		try {
+			parsed = this.#parse(script, "module");
+		} catch {
+			parsed = this.#parse(script, "script");
+		}
+
+		const { program, tokens } = parsed;
+		const tokenIndex = new Map<number, number>();
+		for (let i = 0; i < tokens.length; i++)
+			tokenIndex.set(tokens[i].start, i);
+
+		const state: WalkState = { tokens, tokenIndex, edits: [] };
+		this.#walk(program, { parent: null, key: null }, state);
+
+		// Apply the edits from left to right. Ranges are guaranteed not to
+		// overlap by construction; the check below catches any future mistake.
+		state.edits.sort((a, b) => a.start - b.start || a.end - b.end);
+
+		let out = "";
+		let position = 0;
+
+		for (const edit of state.edits) {
+			if (edit.start < position)
+				throw new Error("Overlapping string pool edits");
+
+			out += script.slice(position, edit.start) + edit.text;
+			position = edit.end;
+		}
+
+		return out + script.slice(position);
 	}
 }

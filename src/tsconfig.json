@@ -1,7 +1,7 @@
 {
 	"compilerOptions": {
 		"lib": ["ES2020"],
-		"types": ["../types/types.d.ts"],
+		"types": ["../types/types.d.ts", "node"],
 		"target": "ES2022",
 		"module": "Node16",
 		"strict": true,
