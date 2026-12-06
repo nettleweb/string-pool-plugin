@@ -1,5 +1,5 @@
 import { parse } from "acorn";
-import type { Literal, MemberExpression, MethodDefinition, Node, Property, PropertyDefinition, TemplateLiteral, Token } from "acorn";
+import type { Identifier, Literal, MemberExpression, MethodDefinition, Node, Property, PropertyDefinition, TemplateLiteral, Token } from "acorn";
 import id from "./id.js";
 
 interface Edit {
@@ -84,19 +84,51 @@ export default class Rewriter {
 		}
 	}
 
+	#propertyKey(key: Node): string | null {
+		if (key.type === "Identifier")
+			return (key as Identifier).name;
+
+		if (key.type === "Literal") {
+			const value = (key as Literal).value;
+			if (typeof value === "string")
+				return value;
+		}
+
+		return null;
+	}
+
 	#visitLiteral(node: Literal, context: WalkContext, state: WalkState): void {
+		const { parent, key } = context;
+
+		if (parent != null && key === "key" &&
+			(parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition")) {
+			// Non-computed keys are handled by their owning node so that we can
+			// add the computed brackets only once (and avoid "__proto__").
+			if (!(parent as { computed?: boolean }).computed)
+				return;
+
+			const name = this.#propertyKey(node);
+			if (name != null)
+				state.edits.push({ start: node.start, end: node.end, text: this.#identifier(name) });
+
+			return;
+		}
+
+		if (parent != null && key === "property" && parent.type === "MemberExpression" &&
+			(parent as MemberExpression).computed) {
+			// Computed member access converts its operand with ToPropertyKey, so
+			// primitive literals can safely be represented by their string form.
+			const name = this.#propertyKey(node);
+			if (name != null)
+				state.edits.push({ start: node.start, end: node.end, text: this.#identifier(name) });
+
+			return;
+		}
+
 		if (typeof node.value !== "string")
 			return;
 
-		const { parent, key } = context;
-
 		if (parent != null) {
-			// Property keys are handled by their owning node so that we can add
-			// the computed brackets only once (and avoid the "__proto__" trap).
-			if (key === "key" && !(parent as { computed?: boolean }).computed &&
-				(parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition"))
-				return;
-
 			switch (parent.type) {
 				// Module specifiers and import attributes must stay literals by
 				// grammar, so they cannot be replaced by pool variables.
@@ -171,23 +203,21 @@ export default class Rewriter {
 			return;
 
 		const key = node.key;
+		const name = this.#propertyKey(key);
+		if (name == null)
+			return;
 
-		if (key.type === "Literal" && typeof key.value === "string") {
-			// A non-computed "__proto__" data property in an object literal sets
-			// the prototype instead of creating an own property. Making it
-			// computed would change the program's behaviour.
-			if (context.parent != null && context.parent.type === "ObjectExpression" &&
-				!node.shorthand && !node.method && node.kind === "init" && key.value === "__proto__")
-				return;
+		// A non-computed "__proto__" data property in an object literal sets
+		// the prototype instead of creating an own property. Making it computed
+		// would change the program's behaviour.
+		if (context.parent != null && context.parent.type === "ObjectExpression" &&
+			!node.shorthand && !node.method && node.kind === "init" && name === "__proto__")
+			return;
 
-			state.edits.push({ start: key.start, end: key.end, text: "[" + this.#identifier(key.value) + "]" });
-		} else if (key.type === "Identifier" && context.parent != null && context.parent.type === "ObjectPattern") {
-			// Destructuring also performs property access, so capture its keys.
-			const keyId = this.#identifier(key.name);
-			state.edits.push(node.shorthand
-				? { start: key.start, end: key.start, text: "[" + keyId + "]:" }
-				: { start: key.start, end: key.end, text: "[" + keyId + "]" });
-		}
+		const keyId = this.#identifier(name);
+		state.edits.push(node.shorthand
+			? { start: key.start, end: key.start, text: "[" + keyId + "]:" }
+			: { start: key.start, end: key.end, text: "[" + keyId + "]" });
 	}
 
 	#visitDefinition(node: MethodDefinition | PropertyDefinition, state: WalkState): void {
@@ -199,9 +229,9 @@ export default class Rewriter {
 		if (node.type === "MethodDefinition" && node.kind === "constructor")
 			return;
 
-		const key = node.key;
-		if (key.type === "Literal" && typeof key.value === "string")
-			state.edits.push({ start: key.start, end: key.end, text: "[" + this.#identifier(key.value) + "]" });
+		const name = this.#propertyKey(node.key);
+		if (name != null)
+			state.edits.push({ start: node.key.start, end: node.key.end, text: "[" + this.#identifier(name) + "]" });
 	}
 
 	#parse(script: string, sourceType: "module" | "script"): { program: Node; tokens: Token[] } {
